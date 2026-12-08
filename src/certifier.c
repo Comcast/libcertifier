@@ -844,8 +844,15 @@ void certifier_print_certificate_validity(Certifier * certifier)
 
 static inline void assign_last_error(Certifier * certifier, CertifierError * error)
 {
+    if (certifier == NULL || error == NULL || error == &certifier->last_error)
+    {
+        log_error("assign_last_error received invalid input");
+        return;
+    }
     error_clear(&certifier->last_error);
     certifier->last_error = *error;
+    // Clear the source after transferring ownership to prevent double-free.
+    memset(error, 0, sizeof(*error));
 }
 
 /**
