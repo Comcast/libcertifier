@@ -118,8 +118,8 @@ int certifier_set_keys_and_node_address_with_cn_prefix(Certifier * certifier, EC
     certifier->tmp_map.private_ec_key = new_key;
 
     assign_last_error(certifier, &rc);
-    return_code = rc.application_error_code;
-    if (rc.application_error_code != 0)
+    return_code = certifier->last_error.application_error_code;
+    if (return_code != 0)
     {
         return_code     = CERTIFIER_ERR_SETUP_ECKEY_FAILURE;
         char * err_json = util_format_error(
@@ -245,8 +245,8 @@ static int load_cert(Certifier * certifier)
         log_debug("PKCS12 file %s exists. Loading x509", p12_filename);
         CertifierError result = security_get_X509_PKCS12_file(p12_filename, password, NULL, &cert, NULL);
         assign_last_error(certifier, &result);
-        return_code = result.application_error_code;
-        if (result.application_error_code != 0)
+        return_code = certifier->last_error.application_error_code;
+        if (return_code != 0)
         {
             return_code     = CERTIFIER_ERR_REGISTRATION_STATUS_X509_NONEXISTENT;
             char * err_json = util_format_error_here("Internal error. Failed to parse x509.");
@@ -314,7 +314,7 @@ int certifier_get_device_registration_status(Certifier * certifier)
         raw_time, (size_t) certifier_get_property(certifier, CERTIFIER_OPT_CERT_MIN_TIME_LEFT_S), certifier->tmp_map.x509_cert,
         simulated_cert_expiration_date_before, simulated_cert_expiration_date_after);
     assign_last_error(certifier, &time_range_valid);
-    return_code = time_range_valid.application_error_code;
+    return_code = certifier->last_error.application_error_code;
 
 cleanup:
 
@@ -346,7 +346,7 @@ int certifier_get_device_certificate_status(Certifier * certifier)
     // Check certificate's status (good, unknown or revoked)
     certificate_status = certifierclient_check_certificate_status(certifier->prop_map, der_cert_hash, sizeof(der_cert_hash));
     assign_last_error(certifier, &certificate_status);
-    return_code = certificate_status.application_error_code;
+    return_code = certifier->last_error.application_error_code;
 
 cleanup:
 
@@ -379,7 +379,7 @@ int certifier_revoke_certificate(Certifier * certifier)
     // Check certificate's status (good, unknown or revoked)
     certificate_status = certifierclient_revoke_x509_certificate(certifier->prop_map, der_cert_hash, sizeof(der_cert_hash));
     assign_last_error(certifier, &certificate_status);
-    return_code = certificate_status.application_error_code;
+    return_code = certifier->last_error.application_error_code;
 
     XFREE(p_der_cert);
 
@@ -401,8 +401,8 @@ static int save_x509certs_to_filesystem(Certifier * certifier, char * x509_certs
     log_info("\nLoading Certs from PKCS7...\n");
     certifier_err_info = security_load_certs_from_pem(x509_certs, &certs);
     assign_last_error(certifier, &certifier_err_info);
-    rc = certifier_err_info.application_error_code;
-    if (certifier_err_info.application_error_code != 0)
+    rc = certifier->last_error.application_error_code;
+    if (rc != 0)
     {
         log_error("\n<<< Failed to load certs from pkcs7. >>>\n");
         rc = CERTIFIER_ERR_REGISTER_SECURITY_5;
@@ -456,10 +456,10 @@ static int save_x509certs_to_filesystem(Certifier * certifier, char * x509_certs
         security_persist_pkcs_12_file(p12_filename, password, certifier->tmp_map.private_ec_key, certifier->tmp_map.x509_cert,
                                       certs, &certifier_err_info);
         assign_last_error(certifier, &certifier_err_info);
-        rc = certifier_err_info.application_error_code;
+        rc = certifier->last_error.application_error_code;
         log_info("\nPersisted PKCS12 file %s\n", p12_filename);
 
-        if (certifier_err_info.application_error_code != 0)
+        if (rc != 0)
         {
             rc = CERTIFIER_ERR_REGISTER_SECURITY_7;
             goto cleanup;
@@ -501,13 +501,12 @@ int certifier_renew_certificate(Certifier * certifier)
     certificate_status =
         certifierclient_renew_x509_certificate(certifier->prop_map, der_cert_hash, sizeof(der_cert_hash), &x509_certs);
     assign_last_error(certifier, &certificate_status);
-    return_code = certificate_status.application_error_code;
+    return_code = certifier->last_error.application_error_code;
 
-    if (x509_certs == NULL || certificate_status.application_error_code != 0)
+    if (x509_certs == NULL || return_code != 0)
     {
         log_error("\n<<< Failed to Request X509 Certificate! >>>\n");
-        assign_last_error(certifier, &certificate_status);
-        return_code = CERTIFIER_ERR_RENEW_CERT_1 + certificate_status.application_error_code;
+        return_code = CERTIFIER_ERR_RENEW_CERT_1 + return_code;
         goto cleanup;
     }
     else
@@ -844,8 +843,15 @@ void certifier_print_certificate_validity(Certifier * certifier)
 
 static inline void assign_last_error(Certifier * certifier, CertifierError * error)
 {
+    if (certifier == NULL || error == NULL || error == &certifier->last_error)
+    {
+        log_error("assign_last_error received invalid input");
+        return;
+    }
     error_clear(&certifier->last_error);
     certifier->last_error = *error;
+    // Clear the source after transferring ownership to prevent double-free.
+    memset(error, 0, sizeof(*error));
 }
 
 /**
@@ -1314,7 +1320,7 @@ int certifier_register(Certifier * certifier)
     {
         log_error("\n<<< Failed to Request X509 Certificate! >>>\n");
         assign_last_error(certifier, &certifier_err_info);
-        return_code = CERTIFIER_ERR_REGISTER_CERTIFIER_1 + certifier_err_info.application_error_code;
+        return_code = CERTIFIER_ERR_REGISTER_CERTIFIER_1 + certifier->last_error.application_error_code;
         goto cleanup;
     }
     else
